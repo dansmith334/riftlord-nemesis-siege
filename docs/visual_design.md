@@ -26,6 +26,11 @@
 - Melee strike and ram slam lunges now show stronger motion and transient weapon arcs.
 - Priests emit a brighter cast pulse.
 - Hit flashes, impact bursts, and short death fade states improve readability.
+- A follow-up polish pass adds subtle idle bob, sharper weapon anticipation, animated floating numbers, and brighter projectile/impact layers without changing combat timing.
+
+## Battlefield and base polish
+- Battlefield background now has stronger lane separation, side-colored atmosphere, and a readable central road strip.
+- Bases read more like stone gate towers with battlements, arched doors, animated health bars, and clearer critical/damage states.
 
 ## Performance guardrails
 - Effects use short-lived lightweight DOM elements.
