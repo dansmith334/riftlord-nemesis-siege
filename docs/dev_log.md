@@ -34,3 +34,4 @@
 
 ## 2026-05-12
 - Fixed the learning-battle enemy base health bar overflow by storing `enemyMaxBase` in battle state and using it as the UI denominator.
+- Fixed a base-damage edge case where base attacks could be suppressed by stale target state after blockers died earlier in the tick; base contact now only treats a nearby target as a blocker if it is still alive, and the balance harness mirrors the same ordering.

@@ -25,6 +25,7 @@
 
 3. **Units could appear to attack enemy base without reducing base HP**
    - Root cause fixed in combat sequencing: base-contact state is now computed after movement/clamping so base attacks can fire reliably each cooldown tick and HP/UI/result states update correctly.
+   - Follow-up fix: base-contact attacks now ignore stale target references after the target has already died, so dead blockers cannot suppress base damage.
 
 4. **Learning battle enemy base health bar could overflow above 100%**
    - Ashen Ford adds bonus enemy base HP for onboarding, but the UI health-bar denominator only used base HP plus difficulty HP.

@@ -5,7 +5,7 @@
 - [ ] Split `src/App.jsx` into modules (`campaign`, `battle`, `ui`) while preserving behavior.
 - [ ] Apply territory modifiers as real gameplay effects.
 - [ ] Wire upgrade rewards to visible strategic progression.
-- [x] Fix base-stop + sustained base attacking behavior for both sides.
+- [x] Fix base-stop + sustained base attacking behavior for both sides, including stale/dead blocker handling at base contact.
 - [x] Add first-pass hero system (3 classes, cooldown abilities, UI panel, auto enemy hero).
 - [ ] Add lightweight automated tests for battle step logic.
 - [x] Add player-hero Forward/Hold/Retreat command controls with persistent state and active-button highlighting.

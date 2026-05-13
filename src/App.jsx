@@ -308,8 +308,9 @@ function stepBattle(state, campaign, territory) {
     if (u.side === 'player') u.x = Math.min(u.x, stopX)
     else u.x = Math.max(u.x, stopX)
     const atBase = u.side === 'player' ? u.x >= stopX : u.x <= stopX
+    const hasLiveTargetNear = near?.hp > 0
 
-    if (atBase && u.cd <= 0 && !near) {
+    if (atBase && u.cd <= 0 && !hasLiveTargetNear) {
       let bd = Math.max(4, def.dmg * (def.baseBonus || 1))
       if (u.kind === 'hero' && u.class === 'engineer') bd *= 1.5
       if (u.side === 'player') s.enemyBase -= bd

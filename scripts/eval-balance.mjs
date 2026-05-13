@@ -150,9 +150,9 @@ function step(state, difficulty) {
     const enemyBaseX = u.side === 'player' ? FIELD_WIDTH - 40 : 40
     const attackDir = u.side === 'player' ? 1 : -1
     const stopX = enemyBaseX - attackDir * (def.range + BASE_STOP_BUFFER)
-    const atBase = u.side === 'player' ? u.x >= stopX : u.x <= stopX
     if (u.side === 'player') u.x = Math.min(u.x, stopX)
     else u.x = Math.max(u.x, stopX)
+    const atBase = u.side === 'player' ? u.x >= stopX : u.x <= stopX
     if (u.kind === 'hero') u.heroCd -= TICK
 
     if (u.type === 'priest' && ally && u.cd <= 0) {
@@ -169,7 +169,7 @@ function step(state, difficulty) {
       u.x += (u.side === 'player' ? 1 : -1) * def.speed * TICK
     }
 
-    if (atBase && u.cd <= 0 && !near) {
+    if (atBase && u.cd <= 0 && !(near?.hp > 0)) {
       const baseDmg = Math.max(4, def.dmg * (def.baseBonus || 1))
       if (u.side === 'player') state.enemyBase -= baseDmg
       else state.playerBase -= baseDmg
