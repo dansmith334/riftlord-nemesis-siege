@@ -7,6 +7,11 @@ body { margin: 0; background: radial-gradient(1300px 620px at 50% -160px, #37263
 .card { text-align:left; border:1px solid #4d4963; background:linear-gradient(180deg, #221f30 0%, #13141f 100%); color:#eee; padding:10px; border-radius:10px; box-shadow: inset 0 1px 0 #ffffff10, 0 10px 20px #00000026; }
 .card.conquered { outline:2px solid #358960; }
 .hud { display:flex; gap: 20px; font-weight: 700; background:#090d15df; border:1px solid #5b506a; border-radius:10px; padding:8px 10px; }
+.battle-status { display:grid; grid-template-columns: 230px 1fr; gap:12px; align-items:center; margin:8px 0; padding:8px 10px; border:1px solid #3f4c66; border-radius:10px; background:linear-gradient(180deg,#101827e8,#0b101ae8); box-shadow:inset 0 1px 0 #ffffff12; }
+.battle-status b { display:block; color:#f4e7b5; }
+.battle-status span { display:block; margin-top:2px; color:#aeb8cb; font-size:12px; }
+.pressure-track { height:14px; border-radius:999px; overflow:hidden; border:1px solid #000; background:linear-gradient(90deg,#7b2733 0 50%,#183b2b 50% 100%); box-shadow:inset 0 2px 7px #000b; }
+.pressure-fill { height:100%; background:linear-gradient(90deg,#b74d5d,#f0c16b,#67d690); box-shadow:0 0 10px #e8c56f88; transition:width 220ms ease; }
 .taunt { font-style: italic; color:#c6a7dc; text-shadow:0 1px 0 #000; }
 .battlefield { position: relative; height: 360px; border:1px solid #4f465f; border-radius: 12px; overflow:hidden;
   background:
@@ -85,20 +90,35 @@ body { margin: 0; background: radial-gradient(1300px 620px at 50% -160px, #37263
 @keyframes shootEnemy { 40% { transform:translateX(-58%) translateY(-2px) scaleX(-1);} }
 @keyframes castEnemy { 50% { transform:translateX(-50%) translateY(-5px) scaleX(-1);} }
 @keyframes slamEnemy { 35% { transform:translateX(-70%) scaleX(-1);} }
+@keyframes gateHit { 35% { transform:translateX(-1px); } 70% { transform:translateX(2px); } }
+@keyframes baseBlast { from { transform:translate(-50%,-50%) scale(.65); opacity:1; } to { transform:translate(-50%,-50%) scale(1.45); opacity:0; } }
 
 .projectile { position:absolute; width:13px; height:3px; transform:translateX(-50%) rotate(-8deg); background:linear-gradient(90deg,#f7e1a8,#ab8760); box-shadow:0 0 8px #f8ddb399; }
 .projectile::after { content:''; position:absolute; right:-2px; top:-2px; border-left:4px solid #efe6db; border-top:3px solid transparent; border-bottom:3px solid transparent; }
 .impact { position:absolute; width:24px; height:24px; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; }
 .impact.hit { background:radial-gradient(circle,#ffe0bb 0,#ff9c78 38%,#8f2d22 67%,transparent 78%); box-shadow:0 0 16px #ff9b7890; }
+.impact.base-hit { width:42px; height:42px; background:radial-gradient(circle,#fff1bb 0,#ffb15a 32%,#a63a20 60%,transparent 74%); box-shadow:0 0 24px #ff8f4eaa; animation: baseBlast 320ms ease-out; }
+.impact.death { background:radial-gradient(circle,#d5d1c9 0,#796c68 36%,#2b2426 66%,transparent 76%); box-shadow:0 0 18px #000; }
 .impact.heal { background:radial-gradient(circle,#c8ffe1 0,#62d89f 52%,transparent 72%); box-shadow:0 0 14px #62d89f88; }
 .base { position:absolute; width:52px; height:142px; bottom:66px; border:2px solid #252734; background:linear-gradient(#696273,#343642); box-shadow:inset 0 0 20px #0008; }
 .player-base { left: 10px; }
 .enemy-base { right: 10px; }
 .base::before { content:''; position:absolute; width:44px; height:18px; top:-12px; left:2px; background:#4a4454; border:2px solid #262531; }
 .base > div { height:9px; background:linear-gradient(90deg,#68ffb1,#3cc27c); box-shadow:0 0 8px #46d690; }
+.base > span { position:absolute; left:50%; bottom:-24px; transform:translateX(-50%); white-space:nowrap; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#b9b1c4; text-shadow:0 1px 2px #000; }
+.player-base > span { left:0; transform:none; }
+.enemy-base > span { left:auto; right:0; transform:none; }
+.base.base-hit { animation: gateHit 420ms ease-out; border-color:#ffb15a; box-shadow:inset 0 0 22px #0009, 0 0 24px #ff7d3a80; }
+.base.critical { background:linear-gradient(#7b4b4d,#33242b); }
+.base.critical::after { content:''; position:absolute; inset:10px 8px; background:repeating-linear-gradient(135deg, transparent 0 10px, #ff9b5e55 10px 12px); opacity:.75; }
 .hero-panel { margin:8px 0; padding:8px 10px; border:1px solid #7f6c3f; border-radius:8px; background:#2c2616; color:#f4e7b5; }
+.event-feed { min-height:54px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:8px 0; }
+.event { padding:6px 8px; border:1px solid #2f384c; border-radius:8px; background:#0b101a; color:#bfc7d7; font-size:12px; box-shadow:inset 0 1px 0 #ffffff0e; }
+.event.player { border-color:#3c8061; color:#bff5d5; background:#0c1a14; }
+.event.enemy { border-color:#8b4c55; color:#ffc4c4; background:#1d1013; }
 .float { position:absolute; color:#ff8989; font-weight:700; transform:translateX(-50%); text-shadow:0 1px 3px #000; }
 .float.heal { color:#85f7c1; }
+.float.base-damage { color:#ffd07b; font-size:20px; text-shadow:0 0 10px #ff7a35, 0 2px 3px #000; }
 .spawn-grid { margin-top: 12px; display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
 button { border:1px solid #48506a; background:linear-gradient(180deg,#313f5d,#25324a); color:#f0f2f8; padding:9px; border-radius:8px; cursor:pointer; }
 button:hover { background:linear-gradient(180deg,#3c4e73,#2d3f5e); }
@@ -106,3 +126,16 @@ button:hover { background:linear-gradient(180deg,#3c4e73,#2d3f5e); }
 .hero-command-row { margin-top:8px; display:flex; gap:8px; }
 .hero-cmd { padding:6px 10px; font-size:13px; }
 .hero-cmd.active { border-color:#d1b466; background:linear-gradient(180deg,#68572b,#4a3d1f); box-shadow:0 0 0 1px #fff2 inset; }
+
+.unit-hp { left:4px; top:-7px; width:34px; height:4px; border:1px solid #0b0d12; border-radius:999px; background:#2b1518; overflow:hidden; box-shadow:0 1px 2px #000; }
+.unit-hp > span { position:absolute; left:0; top:0; bottom:0; background:linear-gradient(90deg,#5ff0a0,#dce878); box-shadow:0 0 5px #72e8a0aa; }
+.unit.enemy .unit-hp { transform:scaleX(-1); }
+.unit.dead .unit-hp { display:none; }
+.shrine { position:absolute; left:50%; bottom:95px; width:76px; height:104px; transform:translateX(-50%); border:1px solid #73669a; border-radius:12px 12px 5px 5px; background:linear-gradient(180deg,#2c2942,#151826); box-shadow:inset 0 0 18px #000b, 0 0 18px #6d5bb855; z-index:1; }
+.shrine::before { content:''; position:absolute; left:50%; top:12px; width:34px; height:34px; transform:translateX(-50%) rotate(45deg); border:1px solid #b8a9ff; background:radial-gradient(circle,#ecdcff 0,#8c67d8 38%,#32214f 72%); box-shadow:0 0 18px #a77cffaa; }
+.shrine::after { content:''; position:absolute; left:8px; right:8px; bottom:10px; height:8px; border-radius:999px; border:1px solid #0a0c12; background:linear-gradient(90deg,#6fdc99 0 var(--capture),#ac5060 var(--capture) 100%); box-shadow:inset 0 1px 4px #000; }
+.shrine span { position:absolute; left:50%; bottom:-22px; transform:translateX(-50%); white-space:nowrap; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:#d7cff5; text-shadow:0 1px 3px #000; }
+.shrine.player { border-color:#68d690; box-shadow:inset 0 0 18px #000b, 0 0 22px #53d88a77; }
+.shrine.enemy { border-color:#d06070; box-shadow:inset 0 0 18px #000b, 0 0 22px #d05a6877; }
+.hero-cmd.ability { border-color:#8f7bd9; background:linear-gradient(180deg,#4c3d76,#30264f); }
+.hero-cmd.ability:disabled { opacity:.45; cursor:not-allowed; filter:grayscale(.4); }

@@ -17,6 +17,11 @@ const unitDefs = {
 
 const BASE_STOP_BUFFER = 30
 const HERO_HOLD_RADIUS = 32
+const SHRINE_X = FIELD_WIDTH / 2
+const SHRINE_RADIUS = 92
+const SHRINE_CAPTURE_SECONDS = 8
+const SHRINE_INCOME_BONUS = 4
+const HERO_RESPAWN_SECONDS = 18
 
 const heroDefs = {
   warrior: { name: 'Warrior', hp: 300, dmg: 22, range: 34, speed: 52, rate: 0.95, color: '#d06b5b', ability: 'Battle Shout', cooldown: 26 },
@@ -38,6 +43,8 @@ const initialTerritories = [
 
 const rand = (arr) => arr[Math.floor(Math.random() * arr.length)]
 const uid = () => Math.random().toString(36).slice(2, 9)
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n))
+const battleEvent = (t, text, tone = 'info') => ({ id: uid(), t, text, tone })
 
 const generateCommander = (i, territory) => {
   const first = ['Gor', 'Maz', 'Thrak', 'Vorn', 'Kara', 'Ush', 'Rath', 'Sel']
@@ -104,6 +111,7 @@ function App() {
 
   const spawn = (type) => setBattleState((s) => trySpawn(s, type, 'player'))
   const setHeroCommand = (cmd) => setBattleState((s) => (s ? { ...s, playerHeroCommand: cmd } : s))
+  const triggerHeroAbility = () => setBattleState((s) => (s ? { ...s, playerHeroAbilityQueued: true } : s))
   const setHeroClass = (heroClass) => setCampaign((c) => ({ ...c, heroClass }))
 
   const endBattle = () => {
@@ -140,7 +148,7 @@ function App() {
         <MapView campaign={campaign} onStart={startBattle} onHeroClass={setHeroClass} />
       )}
       {screen === 'battle' && battleState && (
-        <BattleView battle={battleState} territory={activeTerritory} onSpawn={spawn} onEnd={endBattle} onHeroCommand={setHeroCommand} />
+        <BattleView battle={battleState} territory={activeTerritory} onSpawn={spawn} onEnd={endBattle} onHeroCommand={setHeroCommand} onHeroAbility={triggerHeroAbility} />
       )}
     </div>
   )
@@ -174,11 +182,16 @@ function makeBattle(territory, upgrades, playerHeroClass = 'warrior') {
     t: 0, gold: 240, income: 28 * upgrades.incomeMult,
     enemyGold: 205 + territory.difficulty * 35 + (isLearningBattle ? 20 : 0), enemyIncome: 24 + territory.difficulty * 2, nextEnemySpawn: isLearningBattle ? 2.4 : 2.8,
     playerBase: BASE_HP, enemyBase: enemyMaxBase, enemyMaxBase,
-    units: [], fallen: [], floats: [], projectiles: [], impacts: [], result: 'ongoing',
+    units: [], fallen: [], floats: [], projectiles: [], impacts: [], events: [battleEvent(0, 'Battle begins. Hold the line, then break their gate.')], result: 'ongoing',
+    playerBaseHitUntil: 0, enemyBaseHitUntil: 0,
+    shrine: { owner: 'neutral', progress: 0, lastOwner: 'neutral' },
     commanderLine: `${territory.commander.name} ${territory.commander.title}: "${taunt(territory.commander)}"`,
     playerHeroClass,
     enemyHeroClass: Math.random() < 0.5 ? playerHeroClass : rand(heroClassPool),
     playerHeroCommand: 'hold',
+    playerHeroAbilityQueued: false,
+    playerHeroRespawnAt: 0,
+    enemyHeroRespawnAt: 0,
   }
 }
 
@@ -188,26 +201,92 @@ function trySpawn(state, type, side) {
   if (!def) return state
   if (side === 'player' && state.gold < def.cost) return state
   const unit = { id: uid(), type, side, hp: def.hp, maxHp: def.hp, x: side === 'player' ? 100 : FIELD_WIDTH - 100, cd: 0, anim: 'idle', animUntil: 0, hitUntil: 0, kind: 'unit', spawnX: side === 'player' ? 100 : FIELD_WIDTH - 100 }
-  return { ...state, gold: side === 'player' ? state.gold - def.cost : state.gold, units: [...state.units, unit] }
+  const events = [...(state.events || []), battleEvent(state.t || 0, `${side === 'player' ? 'You deploy' : 'Enemy deploys'} ${def.name}.`, side)].slice(-6)
+  return { ...state, gold: side === 'player' ? state.gold - def.cost : state.gold, units: [...state.units, unit], events }
 }
 
 function spawnHero(state, side, heroClass) {
   const def = heroDefs[heroClass]
   return {
     ...state,
-    units: [...state.units, { id: uid(), side, type: heroClass, class: heroClass, kind: 'hero', hp: def.hp, maxHp: def.hp, x: side === 'player' ? 130 : FIELD_WIDTH - 130, cd: 0, heroCd: 4, anim: 'idle', animUntil: 0, hitUntil: 0, spawnX: side === 'player' ? 130 : FIELD_WIDTH - 130 }],
+    [side === 'player' ? 'playerHeroRespawnAt' : 'enemyHeroRespawnAt']: null,
+    units: [...state.units, { id: uid(), side, type: heroClass, class: heroClass, kind: 'hero', hp: def.hp, maxHp: def.hp, x: side === 'player' ? 130 : FIELD_WIDTH - 130, cd: 0, heroCd: side === 'player' ? 4 : 5.5, anim: 'idle', animUntil: 0, hitUntil: 0, spawnX: side === 'player' ? 130 : FIELD_WIDTH - 130 }],
   }
+}
+
+function chooseEnemySpawn(state, territory, pool) {
+  const affordable = pool.filter((type) => unitDefs[type].cost <= state.enemyGold)
+  if (!affordable.length) return null
+  const players = state.units.filter((u) => u.side === 'player')
+  const enemies = state.units.filter((u) => u.side === 'enemy')
+  const playerFront = players.length ? Math.max(...players.map((u) => u.x)) : 100
+  const enemyFront = enemies.length ? Math.min(...enemies.map((u) => u.x)) : FIELD_WIDTH - 100
+  const playerHasRam = players.some((u) => u.type === 'ram')
+  const playerHasKnight = players.some((u) => u.type === 'knight' || u.kind === 'hero')
+  const enemyHasPriest = enemies.some((u) => u.type === 'priest')
+  const enemyIsThreatened = playerFront > FIELD_WIDTH * 0.68 || state.enemyBase < state.enemyMaxBase * 0.55
+  const enemyIsPushing = enemyFront < FIELD_WIDTH * 0.42
+  const wantsShrine = state.shrine?.owner !== 'enemy' && Math.abs(enemyFront - SHRINE_X) < 190
+  const prefer = []
+  if (enemyIsThreatened) prefer.push('spearman', 'archer', playerHasRam ? 'ram' : 'militia')
+  if (playerHasKnight) prefer.push('spearman')
+  if ((enemyIsPushing || state.t > 95) && state.playerBase > BASE_HP * 0.45) prefer.push('ram')
+  if (!enemyHasPriest && enemies.length >= 4 && state.t > 55) prefer.push('priest')
+  if (wantsShrine) prefer.push('militia', 'spearman')
+  if (territory.commander?.strength?.includes('Archer')) prefer.push('archer')
+  if (territory.commander?.strength?.includes('Cavalry')) prefer.push('knight')
+  if (territory.commander?.strength?.includes('Siege')) prefer.push('ram')
+  const tactical = prefer.find((type) => affordable.includes(type))
+  return tactical || rand(affordable)
+}
+
+function castHeroAbility(s, u, def, enemies, allies) {
+  if (u.class === 'warrior') {
+    allies.forEach((a) => { if (Math.abs(a.x - u.x) < 120) a.buff = { until: s.t + 5, dmg: 1.3, def: 0.85 } })
+    s.impacts.push({ id: uid(), x: u.x, y: 238, life: 0.4, type: 'heal' })
+    s.events.push(battleEvent(s.t, `${u.side === 'player' ? 'Your' : 'Enemy'} Warrior uses Battle Shout.`, u.side))
+  } else if (u.class === 'ranger') {
+    enemies.slice(0, 3).forEach((e) => { e.hp -= 18; s.projectiles.push({ id: uid(), fromX: u.x, toX: e.x, y: 244, life: 0.2, maxLife: 0.2 }) })
+    s.events.push(battleEvent(s.t, `${u.side === 'player' ? 'Your' : 'Enemy'} Ranger fires Volley Shot.`, u.side))
+  } else if (u.class === 'paladin') {
+    allies.forEach((a) => { if (Math.abs(a.x - u.x) < 130) a.hp = Math.min(a.maxHp, a.hp + 22) })
+    enemies.forEach((e) => { if (Math.abs(e.x - u.x) < 130) e.hp -= 10 })
+    s.impacts.push({ id: uid(), x: u.x, y: 238, life: 0.4, type: 'heal' })
+    s.events.push(battleEvent(s.t, `${u.side === 'player' ? 'Your' : 'Enemy'} Paladin casts Radiant Heal.`, u.side))
+  }
+  u.heroCd = def.cooldown
+  s.events = s.events.slice(-6)
+}
+
+function updateShrine(s, dt) {
+  const shrine = s.shrine || { owner: 'neutral', progress: 0, lastOwner: 'neutral' }
+  const playerNear = s.units.some((u) => u.side === 'player' && Math.abs(u.x - SHRINE_X) <= SHRINE_RADIUS)
+  const enemyNear = s.units.some((u) => u.side === 'enemy' && Math.abs(u.x - SHRINE_X) <= SHRINE_RADIUS)
+  if (playerNear && !enemyNear) shrine.progress = clamp(shrine.progress + dt / SHRINE_CAPTURE_SECONDS, -1, 1)
+  else if (enemyNear && !playerNear) shrine.progress = clamp(shrine.progress - dt / SHRINE_CAPTURE_SECONDS, -1, 1)
+  else if (!playerNear && !enemyNear) shrine.progress *= 0.995
+  const nextOwner = shrine.progress >= 1 ? 'player' : shrine.progress <= -1 ? 'enemy' : shrine.owner
+  if (nextOwner !== shrine.owner) {
+    shrine.owner = nextOwner
+    s.events.push(battleEvent(s.t, `${nextOwner === 'player' ? 'You captured' : 'Enemy captured'} the Rift Shrine.`, nextOwner))
+    s.events = s.events.slice(-6)
+  }
+  s.shrine = shrine
 }
 
 function stepBattle(state, campaign, territory) {
   if (!state || state.result !== 'ongoing') return state
   const dt = TICK / 1000
   let s = structuredClone(state)
-  if (!s.units.some((u) => u.side === 'player' && u.kind === 'hero')) s = spawnHero(s, 'player', s.playerHeroClass)
-  if (!s.units.some((u) => u.side === 'enemy' && u.kind === 'hero')) s = spawnHero(s, 'enemy', s.enemyHeroClass)
+  const hasPlayerHero = s.units.some((u) => u.side === 'player' && u.kind === 'hero')
+  const hasEnemyHero = s.units.some((u) => u.side === 'enemy' && u.kind === 'hero')
+  if (!hasPlayerHero && s.playerHeroRespawnAt !== null && s.t >= s.playerHeroRespawnAt) s = spawnHero(s, 'player', s.playerHeroClass)
+  if (!hasEnemyHero && s.enemyHeroRespawnAt !== null && s.t >= s.enemyHeroRespawnAt) s = spawnHero(s, 'enemy', s.enemyHeroClass)
   s.t += dt
-  s.gold += s.income * dt
-  s.enemyGold += s.enemyIncome * dt
+  s.events = (s.events || []).filter((e) => s.t - e.t < 10).slice(-6)
+  s.gold += (s.income + (s.shrine?.owner === 'player' ? SHRINE_INCOME_BONUS : 0)) * dt
+  s.enemyGold += (s.enemyIncome + (s.shrine?.owner === 'enemy' ? SHRINE_INCOME_BONUS : 0)) * dt
+  updateShrine(s, dt)
 
   const enemyPoolByTime = (time, difficulty) => {
     if (difficulty <= 1) {
@@ -225,14 +304,15 @@ function stepBattle(state, campaign, territory) {
 
   if (s.t >= s.nextEnemySpawn) {
     const pool = enemyPoolByTime(s.t, territory.difficulty)
-    const affordable = pool.filter((type) => unitDefs[type].cost <= s.enemyGold)
-    if (affordable.length) {
-      const pick = rand(affordable)
+    const pick = chooseEnemySpawn(s, territory, pool)
+    if (pick) {
       s.enemyGold -= unitDefs[pick].cost
       s = trySpawn(s, pick, 'enemy')
     }
     const earlyEase = territory.difficulty <= 1 && s.t < 70 ? -0.15 : 0
-    s.nextEnemySpawn = s.t + Math.max(1.7, 3.8 - territory.difficulty * 0.28 + earlyEase + Math.random() * 0.8)
+    const playerFront = s.units.filter((u) => u.side === 'player').reduce((front, u) => Math.max(front, u.x), 100)
+    const underSiege = playerFront > FIELD_WIDTH * 0.68 || s.enemyBase < s.enemyMaxBase * 0.65
+    s.nextEnemySpawn = s.t + Math.max(1.15, (3.8 - territory.difficulty * 0.28 + earlyEase + Math.random() * 0.8) * (underSiege ? 0.62 : 1))
   }
   s.floats = s.floats.filter((f) => f.life > 0).map((f) => ({ ...f, y: f.y - 16 * dt, life: f.life - dt }))
   s.projectiles = s.projectiles.filter((p) => p.life > 0).map((p) => ({ ...p, life: p.life - dt }))
@@ -254,19 +334,11 @@ function stepBattle(state, campaign, territory) {
     const canMoveTowardOwnBase = u.kind === 'hero' && u.side === 'player' && s.playerHeroCommand === 'retreat'
 
     if (u.kind === 'hero') u.heroCd -= dt
-    if (u.kind === 'hero' && u.heroCd <= 0) {
-      if (u.class === 'warrior') {
-        allies.forEach((a) => { if (Math.abs(a.x - u.x) < 120) a.buff = { until: s.t + 5, dmg: 1.3, def: 0.85 } })
-        u.heroCd = def.cooldown
-        s.impacts.push({ id: uid(), x: u.x, y: 238, life: 0.4, type: 'heal' })
-      } else if (u.class === 'ranger') {
-        enemies.slice(0, 3).forEach((e) => { e.hp -= 18; s.projectiles.push({ id: uid(), fromX: u.x, toX: e.x, y: 244, life: 0.2, maxLife: 0.2 }) })
-        u.heroCd = def.cooldown
-      } else if (u.class === 'paladin') {
-        allies.forEach((a) => { if (Math.abs(a.x - u.x) < 130) a.hp = Math.min(a.maxHp, a.hp + 22) })
-        enemies.forEach((e) => { if (Math.abs(e.x - u.x) < 130) e.hp -= 10 })
-        u.heroCd = def.cooldown
-      }
+    const heroAbilityReady = u.kind === 'hero' && u.heroCd <= 0
+    const shouldCastHeroAbility = heroAbilityReady && (u.side === 'enemy' || s.playerHeroAbilityQueued)
+    if (shouldCastHeroAbility) {
+      castHeroAbility(s, u, def, enemies, allies)
+      if (u.side === 'player') s.playerHeroAbilityQueued = false
     }
 
     if (u.type === 'priest' && ally && u.cd <= 0) {
@@ -315,18 +387,30 @@ function stepBattle(state, campaign, territory) {
       if (u.kind === 'hero' && u.class === 'engineer') bd *= 1.5
       if (u.side === 'player') s.enemyBase -= bd
       else s.playerBase -= bd
+      if (u.side === 'player') s.enemyBaseHitUntil = s.t + 0.42
+      else s.playerBaseHitUntil = s.t + 0.42
       u.cd = def.rate
       u.anim = u.type === 'ram' ? 'slam' : 'strike'
       u.animUntil = s.t + 0.24
-      s.floats.push({ id: uid(), x: enemyBaseX, y: 180, life: 0.7, txt: `${Math.round(bd)}` })
-      s.impacts.push({ id: uid(), x: enemyBaseX, y: 190, life: 0.2, type: 'hit' })
+      s.floats.push({ id: uid(), x: enemyBaseX, y: 180, life: 0.9, txt: `${Math.round(bd)}`, base: true })
+      s.impacts.push({ id: uid(), x: enemyBaseX, y: 190, life: 0.32, type: 'base-hit' })
+      s.events.push(battleEvent(s.t, `${u.side === 'player' ? 'Enemy' : 'Your'} base takes ${Math.round(bd)} damage!`, u.side === 'player' ? 'player' : 'enemy'))
+      s.events = s.events.slice(-6)
     }
     if (u.animUntil <= s.t) u.anim = 'idle'
   }
   const survivors = []
   for (const u of s.units) {
     if (u.hp > 0) survivors.push(u)
-    else s.fallen.push({ ...u, life: 0.42 })
+    else {
+      s.fallen.push({ ...u, life: 0.42 })
+      s.impacts.push({ id: uid(), x: u.x, y: u.side === 'player' ? 244 : 276, life: 0.35, type: 'death' })
+      if (u.kind === 'hero' || u.type === 'ram') s.events.push(battleEvent(s.t, `${u.side === 'player' ? 'Your' : 'Enemy'} ${u.kind === 'hero' ? heroDefs[u.class].name : unitDefs[u.type].name} falls.`, u.side === 'player' ? 'enemy' : 'player'))
+      if (u.kind === 'hero') {
+        if (u.side === 'player') s.playerHeroRespawnAt = s.t + HERO_RESPAWN_SECONDS
+        else s.enemyHeroRespawnAt = s.t + HERO_RESPAWN_SECONDS
+      }
+    }
   }
   s.units = survivors
   if (s.enemyBase <= 0) s.result = 'victory'
@@ -334,17 +418,36 @@ function stepBattle(state, campaign, territory) {
   return s
 }
 
-function BattleView({ battle, territory, onSpawn, onEnd, onHeroCommand }) {
+function battleSummary(battle) {
+  const players = battle.units.filter((u) => u.side === 'player')
+  const enemies = battle.units.filter((u) => u.side === 'enemy')
+  const playerFront = players.length ? Math.max(...players.map((u) => u.x)) : 100
+  const enemyFront = enemies.length ? Math.min(...enemies.map((u) => u.x)) : FIELD_WIDTH - 100
+  const lanePressure = ((playerFront - (FIELD_WIDTH - enemyFront)) / FIELD_WIDTH) * 35
+  const basePressure = ((battle.playerBase / BASE_HP) - (battle.enemyBase / battle.enemyMaxBase)) * 45
+  const pressure = clamp(50 + lanePressure + basePressure, 0, 100)
+  const label = pressure > 62 ? 'You are pushing' : pressure < 38 ? 'Enemy pressure' : 'Contested midfield'
+  return { players: players.length, enemies: enemies.length, pressure, label }
+}
+
+function BattleView({ battle, territory, onSpawn, onEnd, onHeroCommand, onHeroAbility }) {
   const playerHero = battle.units.find((u) => u.side === 'player' && u.kind === 'hero')
   const unitList = useMemo(() => Object.entries(unitDefs), [])
+  const summary = battleSummary(battle)
   return <div>
-    <div className="hud"><p>Gold: {Math.floor(battle.gold)}</p><p>Your Base: {Math.max(0, Math.floor(battle.playerBase))}</p><p>Enemy Base: {Math.max(0, Math.floor(battle.enemyBase))}</p></div>
+    <div className="hud"><p>Gold: {Math.floor(battle.gold)}</p><p>Your Base: {Math.max(0, Math.floor(battle.playerBase))}</p><p>Enemy Base: {Math.max(0, Math.floor(battle.enemyBase))}</p><p>Time: {Math.floor(battle.t)}s</p></div>
+    <div className="battle-status">
+      <div><b>{summary.label}</b><span>{summary.players} allies vs {summary.enemies} enemies</span></div>
+      <div className="pressure-track"><div className="pressure-fill" style={{ width: `${summary.pressure}%` }} /></div>
+    </div>
     <p className="taunt">{battle.commanderLine}</p>
     {playerHero && <div className="hero-panel"><b>{heroDefs[playerHero.class].name}</b> • {heroDefs[playerHero.class].ability} • HP {Math.round(playerHero.hp)}/{playerHero.maxHp} • Cooldown {Math.max(0, playerHero.heroCd).toFixed(1)}s
-      <div className="hero-command-row">{[['forward', '⏩ Forward'], ['hold', '⏸ Hold'], ['retreat', '⏪ Retreat']].map(([cmd, label]) => <button key={cmd} className={`hero-cmd ${battle.playerHeroCommand === cmd ? 'active' : ''}`} onClick={() => onHeroCommand(cmd)}>{label}</button>)}</div></div>}
+      <div className="hero-command-row">{[['forward', '⏩ Forward'], ['hold', '⏸ Hold'], ['retreat', '⏪ Retreat']].map(([cmd, label]) => <button key={cmd} className={`hero-cmd ${battle.playerHeroCommand === cmd ? 'active' : ''}`} onClick={() => onHeroCommand(cmd)}>{label}</button>)}<button className="hero-cmd ability" disabled={playerHero.heroCd > 0} onClick={onHeroAbility}>Cast {heroDefs[playerHero.class].ability}</button></div></div>}
+    <div className="event-feed">{(battle.events || []).slice(-4).map((e) => <div key={e.id} className={`event ${e.tone}`}>{e.text}</div>)}</div>
     <div className="battlefield">
-      <div className="base player-base"><div style={{width:`${(battle.playerBase/BASE_HP)*100}%`}}/></div>
-      <div className="base enemy-base"><div style={{width:`${(battle.enemyBase / battle.enemyMaxBase) * 100}%`}}/></div>
+      <div className={`base player-base ${battle.playerBaseHitUntil > battle.t ? 'base-hit' : ''} ${battle.playerBase < BASE_HP * 0.35 ? 'critical' : ''}`}><div style={{width:`${(battle.playerBase/BASE_HP)*100}%`}}/><span>Your Gate</span></div>
+      <div className={`base enemy-base ${battle.enemyBaseHitUntil > battle.t ? 'base-hit' : ''} ${battle.enemyBase < battle.enemyMaxBase * 0.35 ? 'critical' : ''}`}><div style={{width:`${(battle.enemyBase / battle.enemyMaxBase) * 100}%`}}/><span>Enemy Gate</span></div>
+      <div className={`shrine ${battle.shrine?.owner || 'neutral'}`} style={{ ['--capture']: `${50 + (battle.shrine?.progress || 0) * 50}%` }}><span>Rift Shrine</span></div>
       {battle.units.map((u) => <UnitSprite key={u.id} u={u} battleTime={battle.t} />)}
       {battle.fallen.map((u) => <UnitSprite key={`dead-${u.id}-${u.life.toFixed(2)}`} u={u} dead />)}
       {battle.projectiles.map((p) => {
@@ -353,16 +456,18 @@ function BattleView({ battle, territory, onSpawn, onEnd, onHeroCommand }) {
         return <div key={p.id} className="projectile arrow" style={{ left: `${(x / FIELD_WIDTH) * 100}%`, top: `${p.y}px` }} />
       })}
       {battle.impacts.map((e) => <div key={e.id} className={`impact ${e.type}`} style={{ left: `${(e.x / FIELD_WIDTH) * 100}%`, top: `${e.y}px` }} />)}
-      {battle.floats.map((f) => <div key={f.id} className={`float ${f.heal ? 'heal' : ''}`} style={{ left: `${(f.x / FIELD_WIDTH) * 100}%`, top: `${f.y}px` }}>{f.heal ? '+' : '-'}{f.txt}</div>)}
+      {battle.floats.map((f) => <div key={f.id} className={`float ${f.heal ? 'heal' : ''} ${f.base ? 'base-damage' : ''}`} style={{ left: `${(f.x / FIELD_WIDTH) * 100}%`, top: `${f.y}px` }}>{f.heal ? '+' : '-'}{f.txt}</div>)}
     </div>
     {battle.result === 'ongoing' ? <div className="spawn-grid">{unitList.map(([k,v]) => <button key={k} onClick={() => onSpawn(k)}>{v.name} ({v.cost})</button>)}</div> :
-      <div className="result"><h2>{battle.result === 'victory' ? 'Victory!' : 'Defeat!'}</h2><button onClick={onEnd}>Return to Map</button></div>}
+      <div className={`result ${battle.result}`}><h2>{battle.result === 'victory' ? 'Victory!' : 'Defeat!'}</h2><p>{battle.result === 'victory' ? 'The enemy gate has fallen.' : 'Your gate has been broken.'}</p><button onClick={onEnd}>Return to Map</button></div>}
   </div>
 }
 
 function UnitSprite({ u, battleTime = 0, dead = false }) {
   const def = u.kind === 'hero' ? heroDefs[u.class] : unitDefs[u.type]
+  const hpPct = clamp((Math.max(0, u.hp) / u.maxHp) * 100, 0, 100)
   return <div className={`unit ${u.side} ${u.type} ${u.kind === 'hero' ? 'hero' : ''} anim-${u.anim} ${u.hitUntil > battleTime ? 'hit' : ''} ${dead ? 'dead' : ''}`} style={{ left: `${(u.x / FIELD_WIDTH) * 100}%`, ['--unit-color']: def.color }} title={`${def.name} ${Math.floor(Math.max(0, u.hp))}hp`}>
+    <span className="unit-hp"><span style={{ width: `${hpPct}%` }} /></span>
     <span className="shadow" />
     <span className="cape" />
     <span className="body" />

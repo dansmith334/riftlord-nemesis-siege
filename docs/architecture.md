@@ -23,7 +23,7 @@
 2. **Campaign data**
    - Territories + commander records + meta upgrades.
 3. **Battle state**
-   - Gold, bases HP, active units, floating combat text, result flag.
+   - Gold, bases HP, active units, floating combat text, event feed, base-hit cue timers, midpoint shrine capture state, hero respawn timers, result flag.
 4. **Nemesis memory**
    - Commander memory arrays and metadata persisted in localStorage.
 

@@ -51,3 +51,15 @@
 - In battle, the player hero now has manual **Forward / Hold / Retreat** command buttons.
 - Selected command persists until changed and is visually highlighted.
 - Commands only affect the player hero movement logic; the enemy hero remains AI-driven.
+
+## Battle readability layer (new)
+- Battles now show a live pressure meter, allied/enemy unit counts, elapsed time, and short event feed.
+- Hero abilities, deployments, important unit deaths, and base hits produce readable text cues.
+- Bases flash and show larger damage numbers when struck, with critical-state visuals at low HP.
+- Units now display small health bars in the lane for easier focus-fire and survival reads.
+
+## Tactical battle additions (new)
+- Player hero abilities are now manually cast from the hero panel when cooldown is ready; enemy heroes still auto-cast.
+- Heroes use delayed respawns instead of instant replacement, preventing permanent base shielding while keeping named champions present.
+- Enemy AI now chooses affordable spawns from tactical context: player pressure, base danger, player unit composition, shrine control, and commander strengths.
+- A midpoint **Rift Shrine** can be captured by uncontested nearby units. The owning side gains a small income bonus until the shrine is contested or recaptured.

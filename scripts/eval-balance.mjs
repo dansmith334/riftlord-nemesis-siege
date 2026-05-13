@@ -9,6 +9,11 @@ const TICK_MS = 100
 const TICK = TICK_MS / 1000
 const MAX_BATTLE_SECONDS = 8 * 60
 const BASE_STOP_BUFFER = 30
+const SHRINE_X = FIELD_WIDTH / 2
+const SHRINE_RADIUS = 92
+const SHRINE_CAPTURE_SECONDS = 8
+const SHRINE_INCOME_BONUS = 4
+const HERO_RESPAWN_SECONDS = 18
 
 const unitDefs = {
   militia: { cost: 60, hp: 100, dmg: 12, range: 28, speed: 56, rate: 0.8 },
@@ -58,6 +63,10 @@ function makeBattle(difficulty, incomeMult = 1, isLearningBattle = false) {
     lastMeaningfulEventTime: 0,
     playerHeroClass: 'warrior',
     enemyHeroClass: Math.random() < 0.5 ? 'warrior' : ['warrior', 'ranger', 'paladin'][Math.floor(Math.random() * 3)],
+    playerHeroAbilityQueued: false,
+    playerHeroRespawnAt: 0,
+    enemyHeroRespawnAt: 0,
+    shrine: { owner: 'neutral', progress: 0 },
   }
 }
 
@@ -85,6 +94,12 @@ function choosePlayerSpawn(state) {
   if (!affordable.length) return null
 
   const playerCount = state.units.filter((u) => u.side === 'player').length
+  const enemyFront = state.units.filter((u) => u.side === 'enemy').reduce((front, u) => Math.min(front, u.x), FIELD_WIDTH - 100)
+  if (enemyFront < 270) {
+    if (state.gold >= unitDefs.archer.cost) return 'archer'
+    if (state.gold >= unitDefs.spearman.cost) return 'spearman'
+    return 'militia'
+  }
   if (playerCount < 2) return 'militia'
 
   if (state.t < 40) {
@@ -99,20 +114,73 @@ function choosePlayerSpawn(state) {
   return weighted[Math.floor(Math.random() * weighted.length)]
 }
 
+function chooseEnemySpawn(state, difficulty, pool) {
+  const affordable = pool.filter((type) => unitDefs[type].cost <= state.enemyGold)
+  if (!affordable.length) return null
+  const players = state.units.filter((u) => u.side === 'player')
+  const enemies = state.units.filter((u) => u.side === 'enemy')
+  const playerFront = players.length ? Math.max(...players.map((u) => u.x)) : 100
+  const enemyFront = enemies.length ? Math.min(...enemies.map((u) => u.x)) : FIELD_WIDTH - 100
+  const playerHasRam = players.some((u) => u.type === 'ram')
+  const playerHasKnight = players.some((u) => u.type === 'knight' || u.kind === 'hero')
+  const enemyHasPriest = enemies.some((u) => u.type === 'priest')
+  const prefer = []
+  if (playerFront > FIELD_WIDTH * 0.68 || state.enemyBase < (BASE_HP + difficulty * 100) * 0.55) prefer.push('spearman', 'archer', playerHasRam ? 'ram' : 'militia')
+  if (playerHasKnight) prefer.push('spearman')
+  if ((enemyFront < FIELD_WIDTH * 0.42 || state.t > 95) && state.playerBase > BASE_HP * 0.45) prefer.push('ram')
+  if (!enemyHasPriest && enemies.length >= 4 && state.t > 55) prefer.push('priest')
+  if (state.shrine?.owner !== 'enemy' && Math.abs(enemyFront - SHRINE_X) < 190) prefer.push('militia', 'spearman')
+  const tactical = prefer.find((type) => affordable.includes(type))
+  return tactical || affordable[Math.floor(Math.random() * affordable.length)]
+}
+
+function updateShrine(state) {
+  const playerNear = state.units.some((u) => u.side === 'player' && Math.abs(u.x - SHRINE_X) <= SHRINE_RADIUS)
+  const enemyNear = state.units.some((u) => u.side === 'enemy' && Math.abs(u.x - SHRINE_X) <= SHRINE_RADIUS)
+  if (playerNear && !enemyNear) state.shrine.progress = Math.min(1, state.shrine.progress + TICK / SHRINE_CAPTURE_SECONDS)
+  else if (enemyNear && !playerNear) state.shrine.progress = Math.max(-1, state.shrine.progress - TICK / SHRINE_CAPTURE_SECONDS)
+  else if (!playerNear && !enemyNear) state.shrine.progress *= 0.995
+  const owner = state.shrine.progress >= 1 ? 'player' : state.shrine.progress <= -1 ? 'enemy' : state.shrine.owner
+  if (owner !== state.shrine.owner) {
+    state.shrine.owner = owner
+    state.lastMeaningfulEventTime = state.t
+  }
+}
+
+function castHeroAbility(state, u, def, enemies, allies) {
+  if (u.class === 'warrior') allies.forEach((a) => { if (Math.abs(a.x - u.x) < 120) a.buff = { until: state.t + 5, dmg: 1.3, def: 0.85 } })
+  else if (u.class === 'ranger') enemies.slice(0, 3).forEach((e) => { e.hp -= 18 })
+  else if (u.class === 'paladin') {
+    allies.forEach((a) => { if (Math.abs(a.x - u.x) < 130) a.hp = Math.min(a.maxHp, a.hp + 22) })
+    enemies.forEach((e) => { if (Math.abs(e.x - u.x) < 130) e.hp -= 10 })
+  }
+  u.heroCd = def.cooldown
+  state.lastMeaningfulEventTime = state.t
+}
+
 function step(state, difficulty) {
   state.t += TICK
-  if (!state.units.some((u) => u.kind === 'hero' && u.side === 'player')) state.units.push({ id: uid(), kind: 'hero', class: state.playerHeroClass, side: 'player', hp: heroDefs[state.playerHeroClass].hp, maxHp: heroDefs[state.playerHeroClass].hp, x: 130, cd: 0, heroCd: 4 })
-  if (!state.units.some((u) => u.kind === 'hero' && u.side === 'enemy')) state.units.push({ id: uid(), kind: 'hero', class: state.enemyHeroClass, side: 'enemy', hp: heroDefs[state.enemyHeroClass].hp, maxHp: heroDefs[state.enemyHeroClass].hp, x: FIELD_WIDTH-130, cd: 0, heroCd: 5.5 })
-  state.gold += state.income * TICK
+  const hasPlayerHero = state.units.some((u) => u.kind === 'hero' && u.side === 'player')
+  const hasEnemyHero = state.units.some((u) => u.kind === 'hero' && u.side === 'enemy')
+  if (!hasPlayerHero && state.playerHeroRespawnAt !== null && state.t >= state.playerHeroRespawnAt) {
+    state.units.push({ id: uid(), kind: 'hero', class: state.playerHeroClass, side: 'player', hp: heroDefs[state.playerHeroClass].hp, maxHp: heroDefs[state.playerHeroClass].hp, x: 130, cd: 0, heroCd: 4 })
+    state.playerHeroRespawnAt = null
+  }
+  if (!hasEnemyHero && state.enemyHeroRespawnAt !== null && state.t >= state.enemyHeroRespawnAt) {
+    state.units.push({ id: uid(), kind: 'hero', class: state.enemyHeroClass, side: 'enemy', hp: heroDefs[state.enemyHeroClass].hp, maxHp: heroDefs[state.enemyHeroClass].hp, x: FIELD_WIDTH-130, cd: 0, heroCd: 5.5 })
+    state.enemyHeroRespawnAt = null
+  }
+  state.gold += (state.income + (state.shrine.owner === 'player' ? SHRINE_INCOME_BONUS : 0)) * TICK
 
   // Player auto-spawn cadence.
-  if (Math.random() < 0.33) {
+  if (Math.random() < 0.08) {
     const pick = choosePlayerSpawn(state)
     if (pick) spawn(state, pick, 'player')
   }
 
   // Enemy economy + gated tech progression (mirrors game pacing intent).
-  state.enemyGold += state.enemyIncome * TICK
+  state.enemyGold += (state.enemyIncome + (state.shrine.owner === 'enemy' ? SHRINE_INCOME_BONUS : 0)) * TICK
+  updateShrine(state)
 
   const enemyPoolByTime = (time, d) => {
     if (d <= 1) {
@@ -130,14 +198,15 @@ function step(state, difficulty) {
 
   if (state.t >= state.nextEnemySpawn) {
     const pool = enemyPoolByTime(state.t, difficulty)
-    const affordable = pool.filter((type) => unitDefs[type].cost <= state.enemyGold)
-    if (affordable.length) {
-      const pick = affordable[Math.floor(Math.random() * affordable.length)]
+    const pick = chooseEnemySpawn(state, difficulty, pool)
+    if (pick) {
       state.enemyGold -= unitDefs[pick].cost
       spawn(state, pick, 'enemy')
     }
     const earlyEase = difficulty <= 1 && state.t < 70 ? -0.15 : 0
-    state.nextEnemySpawn = state.t + Math.max(1.7, 3.8 - difficulty * 0.28 + earlyEase + Math.random() * 0.8)
+    const playerFront = state.units.filter((u) => u.side === 'player').reduce((front, u) => Math.max(front, u.x), 100)
+    const underSiege = playerFront > FIELD_WIDTH * 0.68 || state.enemyBase < (BASE_HP + difficulty * 100) * 0.65
+    state.nextEnemySpawn = state.t + Math.max(1.15, (3.8 - difficulty * 0.28 + earlyEase + Math.random() * 0.8) * (underSiege ? 0.62 : 1))
   }
 
   for (const u of state.units) {
@@ -150,10 +219,8 @@ function step(state, difficulty) {
     const enemyBaseX = u.side === 'player' ? FIELD_WIDTH - 40 : 40
     const attackDir = u.side === 'player' ? 1 : -1
     const stopX = enemyBaseX - attackDir * (def.range + BASE_STOP_BUFFER)
-    if (u.side === 'player') u.x = Math.min(u.x, stopX)
-    else u.x = Math.max(u.x, stopX)
-    const atBase = u.side === 'player' ? u.x >= stopX : u.x <= stopX
     if (u.kind === 'hero') u.heroCd -= TICK
+    if (u.kind === 'hero' && u.heroCd <= 0 && u.side === 'enemy') castHeroAbility(state, u, def, enemies, allies)
 
     if (u.type === 'priest' && ally && u.cd <= 0) {
       ally.hp = Math.min(ally.maxHp, ally.hp + Math.abs(def.dmg))
@@ -161,14 +228,18 @@ function step(state, difficulty) {
       state.lastMeaningfulEventTime = state.t
     } else if (near && u.cd <= 0) {
       let dmg = def.dmg
+      if (u.buff?.until > state.t) dmg *= u.buff.dmg
       if (u.type === 'spearman' && near.type === 'knight') dmg *= 1.4
-      near.hp -= Math.max(1, dmg)
+      near.hp -= Math.max(1, dmg) * (near.buff?.until > state.t ? near.buff.def : 1)
       u.cd = def.rate
       state.lastMeaningfulEventTime = state.t
-    } else if (!near && !atBase) {
-      u.x += (u.side === 'player' ? 1 : -1) * def.speed * TICK
+    } else if (!near) {
+      u.x += attackDir * def.speed * TICK
     }
 
+    if (u.side === 'player') u.x = Math.min(u.x, stopX)
+    else u.x = Math.max(u.x, stopX)
+    const atBase = u.side === 'player' ? u.x >= stopX : u.x <= stopX
     if (atBase && u.cd <= 0 && !(near?.hp > 0)) {
       const baseDmg = Math.max(4, def.dmg * (def.baseBonus || 1))
       if (u.side === 'player') state.enemyBase -= baseDmg
@@ -178,7 +249,14 @@ function step(state, difficulty) {
     }
   }
 
-  state.units = state.units.filter((u) => u.hp > 0)
+  state.units = state.units.filter((u) => {
+    if (u.hp > 0) return true
+    if (u.kind === 'hero') {
+      if (u.side === 'player') state.playerHeroRespawnAt = state.t + HERO_RESPAWN_SECONDS
+      else state.enemyHeroRespawnAt = state.t + HERO_RESPAWN_SECONDS
+    }
+    return false
+  })
   if (state.enemyBase <= 0) state.result = 'victory'
   if (state.playerBase <= 0) state.result = 'defeat'
 }

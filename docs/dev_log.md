@@ -35,3 +35,5 @@
 ## 2026-05-12
 - Fixed the learning-battle enemy base health bar overflow by storing `enemyMaxBase` in battle state and using it as the UI denominator.
 - Fixed a base-damage edge case where base attacks could be suppressed by stale target state after blockers died earlier in the tick; base contact now only treats a nearby target as a blocker if it is still alive, and the balance harness mirrors the same ordering.
+- Added a focused battle readability/polish pass: live pressure meter, unit-count/time status, event feed for deployments/hero abilities/base hits, base-hit flash states, critical base visuals, stronger base-damage numbers, death puffs, and clearer win/loss copy while preserving the fixed base-damage logic.
+- Added the next five battle improvements: tactical enemy spawn selection, manual player hero ability button, per-unit health bars, a capturable midpoint Rift Shrine with income bonus, and a harness parity pass with delayed hero respawns plus no-softlock balance runs.

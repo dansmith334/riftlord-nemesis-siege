@@ -9,12 +9,15 @@
 - [x] Add first-pass hero system (3 classes, cooldown abilities, UI panel, auto enemy hero).
 - [ ] Add lightweight automated tests for battle step logic.
 - [x] Add player-hero Forward/Hold/Retreat command controls with persistent state and active-button highlighting.
+- [x] Add manual player hero ability button with cooldown gating.
+- [x] Add midpoint Rift Shrine objective with capture-state income bonus.
 
 ## Balance and polish
 - [x] Validate balance targets with eval harness after each tuning pass (current snapshot: first 85%, normal 53%).
 - [ ] Tune unit stats/cost curves for mid/late difficulty.
-- [ ] Improve enemy spawn logic (weighted by commander traits and situation).
+- [x] Improve enemy spawn logic (weighted by commander traits and situation).
 - [x] Improve battle readability (targeting clarity, lane depth, better unit silhouettes).
+- [x] Add live battle status/readability layer (pressure meter, event feed, base-hit cues).
 - [x] Refine battlefield visual style toward dark-fantasy polish (unit materials, hit feedback, moodier UI pass) without changing combat systems.
 - [x] Perform major in-battle visual overhaul (distinct unit sprite system, stronger commander treatment, visible attack/death effects).
 
